@@ -122,9 +122,11 @@ export default function AdminApp() {
     const s = io(SOCKET_URL, {
       transports: ['websocket', 'polling'],
       auth: { token },
-      query: { token },
     });
-    s.emit('game:init', {});
+
+    s.on('connect', () => {
+      s.emit('game:init', {});
+    });
 
     s.on('game:snapshot', (snap) => {
       setLiveRound({

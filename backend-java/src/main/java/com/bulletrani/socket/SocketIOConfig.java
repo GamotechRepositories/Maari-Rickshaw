@@ -26,7 +26,11 @@ public class SocketIOConfig implements GameBroadcaster {
     String corsOrigins = props.getCorsOrigins();
     cfg.setAuthorizationListener(data -> {
       String origin = data.getHttpHeaders().get("Origin");
-      return CorsOriginMatcher.isAllowed(origin, corsOrigins)
+      boolean allowed = CorsOriginMatcher.isAllowed(origin, corsOrigins);
+      if (!allowed) {
+        System.err.println("❌ Socket.IO rejected Origin: " + origin + " (add it to CORS_ORIGINS)");
+      }
+      return allowed
           ? AuthorizationResult.SUCCESSFUL_AUTHORIZATION
           : AuthorizationResult.FAILED_AUTHORIZATION;
     });

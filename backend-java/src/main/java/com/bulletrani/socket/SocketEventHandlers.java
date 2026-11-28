@@ -1,8 +1,10 @@
 package com.bulletrani.socket;
 
+import com.corundumstudio.socketio.AuthTokenResult;
 import com.corundumstudio.socketio.HandshakeData;
 import com.corundumstudio.socketio.SocketIOClient;
 import com.corundumstudio.socketio.SocketIOServer;
+import com.corundumstudio.socketio.namespace.Namespace;
 import com.bulletrani.engine.CrashEngine;
 import com.bulletrani.security.JwtService;
 import com.bulletrani.store.DataStore;
@@ -35,10 +37,21 @@ public class SocketEventHandlers {
 
   @PostConstruct
   public void register() {
+    server.getNamespace(Namespace.DEFAULT_NAME).addAuthTokenListener((authData, client) -> {
+      String token = cleanAuthObject(authData);
+      if (token != null) {
+        bindUserFromToken(client, token);
+      }
+      return AuthTokenResult.AuthTokenResultSuccess;
+    });
     server.addConnectListener(this::onConnect);
 
     server.addEventListener("game:init", Map.class, (client, data, ack) -> {
       Long userId = authedUserId(client);
+      if (userId == null) {
+        onConnect(client);
+        userId = authedUserId(client);
+      }
       if (userId != null) {
         client.joinRoom("user_" + userId);
       }
@@ -118,7 +131,14 @@ public class SocketEventHandlers {
   }
 
   private void onConnect(SocketIOClient client) {
+    if (authedUserId(client) != null) return;
     String token = extractToken(client.getHandshakeData());
+    if (token != null) {
+      bindUserFromToken(client, token);
+    }
+  }
+
+  private void bindUserFromToken(SocketIOClient client, String token) {
     if (token == null || token.isBlank()) return;
     try {
       Claims claims = jwt.parse(token);
@@ -140,15 +160,34 @@ public class SocketEventHandlers {
 
   private static String extractToken(HandshakeData data) {
     if (data == null) return null;
-    String q = data.getSingleUrlParam("token");
-    if (q != null && !q.isBlank() && !"null".equalsIgnoreCase(q)) return q.trim();
+    String fromAuth = cleanAuthObject(data.getAuthToken());
+    if (fromAuth != null) return fromAuth;
+    String q = cleanToken(data.getSingleUrlParam("token"));
+    if (q != null) return q;
     if (data.getHttpHeaders() != null) {
       String h = data.getHttpHeaders().get("Authorization");
       if (h != null && h.regionMatches(true, 0, "Bearer ", 0, 7)) {
-        return h.substring(7).trim();
+        return cleanToken(h.substring(7));
       }
     }
     return null;
+  }
+
+  private static String cleanAuthObject(Object authObj) {
+    if (authObj instanceof Map<?, ?> authMap) {
+      return cleanToken(authMap.get("token"));
+    }
+    return cleanToken(authObj);
+  }
+
+  private static String cleanToken(Object raw) {
+    if (raw == null) return null;
+    String s = String.valueOf(raw).trim();
+    if (s.isBlank() || "null".equalsIgnoreCase(s) || "undefined".equalsIgnoreCase(s)
+        || "demo_token".equalsIgnoreCase(s)) {
+      return null;
+    }
+    return s;
   }
 
   private static Long authedUserId(SocketIOClient client) {
@@ -162,6 +201,10 @@ public class SocketEventHandlers {
 
   private Long requireUser(SocketIOClient client, com.corundumstudio.socketio.AckRequest ack) {
     Long userId = authedUserId(client);
+    if (userId == null) {
+      onConnect(client);
+      userId = authedUserId(client);
+    }
     if (userId == null) {
       if (ack != null && ack.isAckRequested()) {
         ack.sendAckData(Map.of("success", false, "message", "Unauthorized — login required"));

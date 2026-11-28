@@ -15,6 +15,7 @@ import {
   initProviderSession,
   getSessionToken,
   getLaunchSessionParams,
+  hasLaunchSessionToken,
   notifyRoundCreated,
   notifyRoundStarted,
   notifyRoundEnded
@@ -46,7 +47,7 @@ export default function App() {
     balance: 5895.75,
     role: 'player'
   });
-  const [token, setToken] = useState('demo_token');
+  const [token, setToken] = useState(null);
   const [soundEnabled, setSoundEnabled] = useState(cachedAudio.soundEnabled);
   const [musicEnabled, setMusicEnabled] = useState(cachedAudio.musicEnabled);
   const [vehicle, setVehicle] = useState('bike'); // Royal Enfield rider matching master design
@@ -111,11 +112,17 @@ export default function App() {
 
   // Phase 3 boot: validate sessionToken from launchUrl (or local demo if absent)
   useEffect(() => {
-    const savedToken = localStorage.getItem('aviator_token');
-    const savedUser = localStorage.getItem('aviator_user');
+    const hasLaunchToken = hasLaunchSessionToken();
+    const savedToken = !hasLaunchToken ? localStorage.getItem('aviator_token') : null;
+    const savedUser = !hasLaunchToken ? localStorage.getItem('aviator_user') : null;
     if (savedToken && savedUser) {
-      setToken(savedToken);
-      setUser(JSON.parse(savedUser));
+      try {
+        setToken(savedToken);
+        setUser(JSON.parse(savedUser));
+      } catch {
+        localStorage.removeItem('aviator_token');
+        localStorage.removeItem('aviator_user');
+      }
     }
 
     initProviderSession().then(async (result) => {
@@ -174,16 +181,22 @@ export default function App() {
           const res = await fetch(`${API_BASE}/api/wallet/balance`, {
             headers: { Authorization: `Bearer ${savedToken}` }
           });
-          const data = await res.json();
-          if (res.ok && data.balance != null) {
-            setUser((prev) => {
-              if (!prev) return prev;
-              const next = { ...prev, balance: data.balance };
-              try {
-                localStorage.setItem('aviator_user', JSON.stringify(next));
-              } catch { /* ignore */ }
-              return next;
-            });
+          if (res.status === 401) {
+            localStorage.removeItem('aviator_token');
+            localStorage.removeItem('aviator_user');
+            setToken(null);
+          } else {
+            const data = await res.json();
+            if (res.ok && data.balance != null) {
+              setUser((prev) => {
+                if (!prev) return prev;
+                const next = { ...prev, balance: data.balance };
+                try {
+                  localStorage.setItem('aviator_user', JSON.stringify(next));
+                } catch { /* ignore */ }
+                return next;
+              });
+            }
           }
         } catch {
           /* offline / backend down */
@@ -209,16 +222,21 @@ export default function App() {
     setActiveBets({});
   };
 
-  // Socket Connection & Real-time Event Handlers (JWT via query — server binds userId)
+  // Socket Connection & Real-time Event Handlers (auth payload — wait for boot before connecting)
   useEffect(() => {
+    if (bootState !== 'ready') return undefined;
+
     const s = io(SOCKET_SERVER, {
       transports: ['websocket', 'polling'],
       auth: token ? { token } : undefined,
-      query: token ? { token } : undefined,
     });
 
     s.on('connect', () => {
       s.emit('game:init', {});
+    });
+
+    s.on('connect_error', (err) => {
+      console.warn('[socket] connect_error:', err?.message || err);
     });
 
     s.on('game:snapshot', (data) => {
@@ -347,7 +365,7 @@ export default function App() {
     return () => {
       s.disconnect();
     };
-  }, [user?.id, token]);
+  }, [bootState, user?.id, token]);
 
   useEffect(() => {
     fetch(`${API_BASE}/api/game/leaderboard`)
@@ -374,8 +392,12 @@ export default function App() {
 
   // Betting Actions
   const handlePlaceBet = (panelId, amount, autoCashout) => {
-    if (!socket || !user) {
+    if (!user || (!token && !providerMode)) {
       setShowAuth(true);
+      return;
+    }
+    if (!socket || !socket.connected) {
+      showToast('Connecting to game server — please wait', 'error');
       return;
     }
 
