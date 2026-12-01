@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 
-export default function TopGunPlayersList({ allBets, currentUserId }) {
+export default function TopGunPlayersList({ allBets, myBets = [], currentUserId, currentRoundNumber }) {
   const [tab, setTab] = useState('all'); // all | my | top
 
   const defaultPlayers = [
@@ -30,9 +30,36 @@ export default function TopGunPlayersList({ allBets, currentUserId }) {
       }))
     : defaultPlayers;
 
+  const normalizeMyBet = (b, fallbackIdx = 0) => {
+    const betId = b.betId ?? b.bet_id ?? b.id ?? fallbackIdx;
+    const roundId = b.roundNumber ?? b.round_number ?? b.roundId ?? b.round_id ?? currentRoundNumber ?? '—';
+    return {
+      id: betId,
+      betId,
+      roundId,
+      bet: b.betAmount ?? b.bet_amount ?? 0,
+      mult: b.cashoutMultiplier ?? b.cashout_multiplier ?? null,
+      win: b.winAmount ?? b.win_amount ?? 0,
+      status: b.status || 'active'
+    };
+  };
+
   let displayList = mapped;
-  if (tab === 'my' && currentUserId) {
-    displayList = mapped.filter((p) => p.userId === currentUserId);
+  if (tab === 'my') {
+    const merged = new Map();
+    (myBets || []).forEach((b, idx) => {
+      const row = normalizeMyBet(b, idx);
+      merged.set(String(row.betId), row);
+    });
+    if (currentUserId && Array.isArray(allBets)) {
+      allBets
+        .filter((b) => b.userId === currentUserId)
+        .forEach((b, idx) => {
+          const row = normalizeMyBet(b, `live-${idx}`);
+          merged.set(String(row.betId), row);
+        });
+    }
+    displayList = Array.from(merged.values()).sort((a, b) => Number(b.betId || 0) - Number(a.betId || 0));
   } else if (tab === 'top') {
     displayList = [...mapped]
       .filter((p) => p.win)
@@ -88,18 +115,75 @@ export default function TopGunPlayersList({ allBets, currentUserId }) {
 
       {/* Column headers */}
       <div className="px-2 py-1 text-[10px] font-bold text-amber-200/90 uppercase tracking-wider shrink-0">
-        <div className="grid grid-cols-12 w-full">
-          <span className="col-span-4 text-left">Users ({totalCount})</span>
-          <span className="col-span-3 text-center">Bet</span>
-          <span className="col-span-3 text-center">Payout</span>
-          <span className="col-span-2 text-right">X</span>
-        </div>
+        {tab === 'my' ? (
+          <div className="grid grid-cols-12 w-full">
+            <span className="col-span-2 text-left">Bet ID</span>
+            <span className="col-span-3 text-left">Round ID</span>
+            <span className="col-span-2 text-right">Bet</span>
+            <span className="col-span-3 text-right">Payout</span>
+            <span className="col-span-2 text-right">X</span>
+          </div>
+        ) : (
+          <div className="grid grid-cols-12 w-full">
+            <span className="col-span-4 text-left">Users ({totalCount})</span>
+            <span className="col-span-3 text-center">Bet</span>
+            <span className="col-span-3 text-center">Payout</span>
+            <span className="col-span-2 text-right">X</span>
+          </div>
+        )}
       </div>
 
       {/* Gold-bordered maroon table */}
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain rounded-xl border-2 border-[#eab308]/75 bg-[#2a0711]/90 divide-y divide-[#eab308]/20 scrollbar-thin">
         {displayList.length === 0 ? (
           <div className="text-center text-amber-100/60 text-xs py-6">No bets yet</div>
+        ) : tab === 'my' ? (
+          displayList.map((p) => {
+            const isWin = !!p.win && p.win > 0;
+            const isCancelled = p.status === 'cancelled';
+            const isActive = p.status === 'active';
+            return (
+              <div
+                key={p.id}
+                title={`Bet ID #${p.betId} • Round ID #${p.roundId} • ${p.status}`}
+                className={`grid grid-cols-12 items-center px-2 py-1.5 text-[11px] font-bold ${
+                  isWin
+                    ? 'bg-[#143a24]/70'
+                    : isCancelled
+                      ? 'bg-[#3b2f15]/45'
+                      : 'bg-[#4f1020]/55'
+                }`}
+              >
+                <div className="col-span-2 text-left font-mono text-[#facc15] truncate">
+                  #{p.betId}
+                </div>
+                <div className="col-span-3 text-left font-mono text-white/95 truncate">
+                  #{p.roundId}
+                </div>
+                <div className="col-span-2 text-right text-white/95 tabular-nums truncate">
+                  {formatAmt(p.bet)}
+                </div>
+                <div className="col-span-3 text-right tabular-nums truncate">
+                  {isWin ? (
+                    <span className="text-[#4ade80]">{formatAmt(p.win)}</span>
+                  ) : isCancelled ? (
+                    <span className="text-amber-200/70">Refund</span>
+                  ) : isActive ? (
+                    <span className="text-amber-300">Live</span>
+                  ) : (
+                    <span className="text-purple-200/60">0</span>
+                  )}
+                </div>
+                <div className="col-span-2 text-right tabular-nums">
+                  {p.mult ? (
+                    <span className="text-[#facc15]">{Number(p.mult).toFixed(2)}x</span>
+                  ) : (
+                    <span className="text-purple-200/50">—</span>
+                  )}
+                </div>
+              </div>
+            );
+          })
         ) : (
           displayList.map((p) => {
             const isWin = !!p.win && p.win > 0;

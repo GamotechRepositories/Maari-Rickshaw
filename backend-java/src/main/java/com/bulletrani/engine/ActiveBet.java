@@ -2,6 +2,8 @@ package com.bulletrani.engine;
 
 public class ActiveBet {
   public Object id;
+  public long roundId;
+  public long roundNumber;
   public long userId;
   public String username;
   public String avatar;

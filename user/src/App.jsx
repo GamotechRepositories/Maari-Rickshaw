@@ -59,6 +59,7 @@ export default function App() {
   const [countdownProgress, setCountdownProgress] = useState(1);
   const [recentHistory, setRecentHistory] = useState(() => readCachedHistory());
   const [allBets, setAllBets] = useState([]);
+  const [myBets, setMyBets] = useState([]);
   const [topWins, setTopWins] = useState(() => readCachedLeaderboard() || []);
 
   // Active bets per panel (key: panelId -> bet object)
@@ -207,11 +208,31 @@ export default function App() {
     });
   }, []);
 
+  const refreshMyBets = async (authToken = token) => {
+    if (!authToken) {
+      setMyBets([]);
+      return;
+    }
+    try {
+      const res = await fetch(`${API_BASE}/api/game/my-bets?limit=50`, {
+        headers: { Authorization: `Bearer ${authToken}` }
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.bets)) {
+        setMyBets(data.bets);
+      }
+    } catch {
+      /* offline / backend down */
+    }
+  };
+
   const handleLoginSuccess = (userData, userToken) => {
     setUser(userData);
     setToken(userToken);
     localStorage.setItem('aviator_token', userToken);
     localStorage.setItem('aviator_user', JSON.stringify(userData));
+    refreshMyBets(userToken);
   };
 
   const handleLogout = () => {
@@ -220,7 +241,27 @@ export default function App() {
     setUser(null);
     setToken(null);
     setActiveBets({});
+    setMyBets([]);
   };
+
+  // Sync persisted round history & player bet history on boot / auth change
+  useEffect(() => {
+    if (bootState !== 'ready') return;
+    fetch(`${API_BASE}/api/game/history?limit=35`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((d) => {
+        if (d && Array.isArray(d.history) && d.history.length > 0) {
+          setRecentHistory([...d.history].reverse());
+        }
+      })
+      .catch(() => { });
+    if (token) {
+      refreshMyBets(token);
+    } else {
+      setMyBets([]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bootState, token]);
 
   // Socket Connection & Real-time Event Handlers (auth payload — wait for boot before connecting)
   useEffect(() => {
@@ -243,7 +284,9 @@ export default function App() {
       setGameState(data.state);
       setMultiplier(data.currentMultiplier || 1.00);
       setRoundNumber(data.roundNumber);
-      setRecentHistory(data.recentHistory || []);
+      if (Array.isArray(data.recentHistory) && data.recentHistory.length > 0) {
+        setRecentHistory(data.recentHistory);
+      }
       setAllBets(data.allBets || []);
 
       if (data.myActiveBets && data.myActiveBets.length > 0) {
@@ -251,6 +294,7 @@ export default function App() {
         data.myActiveBets.forEach(b => { map[b.panelId] = b; });
         setActiveBets(map);
       }
+      if (token) refreshMyBets(token);
     });
 
     s.on('round:preparing', (data) => {
@@ -307,6 +351,14 @@ export default function App() {
           }
           return next;
         });
+        setMyBets(prev => prev.map(b => (b.betId ?? b.id) === data.betId ? {
+          ...b,
+          status: 'cashed_out',
+          cashoutMultiplier: data.multiplier,
+          cashout_multiplier: data.multiplier,
+          winAmount: data.winAmount,
+          win_amount: data.winAmount
+        } : b));
       }
     });
 
@@ -332,7 +384,10 @@ export default function App() {
         prev_chain_hash: data.prevChainHash
       };
 
-      setRecentHistory(prev => [...prev.slice(-35), newRound]);
+      setRecentHistory(prev => {
+        const filtered = prev.filter(r => (r.round_number || r.roundNumber) !== data.roundNumber);
+        return [...filtered.slice(-34), newRound];
+      });
 
       setActiveBets(prev => {
         const next = { ...prev };
@@ -343,10 +398,22 @@ export default function App() {
         }
         return next;
       });
+      setMyBets(prev => prev.map(b =>
+        b.status === 'active' && (b.roundNumber ?? b.round_number) === data.roundNumber
+          ? { ...b, status: 'lost', round_crash_multiplier: data.finalMultiplier }
+          : b
+      ));
+      if (token) refreshMyBets(token);
     });
 
     s.on('round:new_bet', (data) => {
       setAllBets(prev => [data.bet, ...prev]);
+    });
+
+    s.on('round:bet_cancelled', (data) => {
+      if (data?.betId != null) {
+        setAllBets(prev => prev.filter(b => b.id !== data.betId));
+      }
     });
 
     s.on('wallet:updated', (data) => {
@@ -411,10 +478,14 @@ export default function App() {
       gid: launch.gid
     }, (res) => {
       if (res && res.success) {
+        const betRound = res.roundNumber ?? roundNumber;
         setActiveBets(prev => ({
           ...prev,
           [panelId]: {
             id: res.betId,
+            betId: res.betId,
+            roundId: res.roundId ?? betRound,
+            roundNumber: betRound,
             userId: user.id,
             panelId,
             betAmount: amount,
@@ -422,6 +493,23 @@ export default function App() {
             status: 'active'
           }
         }));
+        setMyBets(prev => {
+          const entry = {
+            id: res.betId,
+            betId: res.betId,
+            roundId: betRound,
+            roundNumber: betRound,
+            round_id: res.roundId ?? betRound,
+            round_number: betRound,
+            panelId,
+            betAmount: amount,
+            bet_amount: amount,
+            cashoutMultiplier: null,
+            winAmount: 0,
+            status: 'active'
+          };
+          return [entry, ...prev.filter(b => (b.betId ?? b.id) !== res.betId)].slice(0, 50);
+        });
         if (res.newBalance != null) {
           setUser(prev => ({ ...prev, balance: res.newBalance }));
         }
@@ -434,6 +522,7 @@ export default function App() {
   const handleCancelBet = (panelId) => {
     if (!socket || !user) return;
     const launch = getLaunchSessionParams();
+    const cancelledId = activeBets[panelId]?.id;
     socket.emit('bet:cancel', {
       panelId,
       sessionToken: getSessionToken(),
@@ -446,6 +535,12 @@ export default function App() {
           delete next[panelId];
           return next;
         });
+        if (cancelledId != null) {
+          setMyBets(prev => prev.map(b =>
+            (b.betId ?? b.id) === cancelledId ? { ...b, status: 'cancelled' } : b
+          ));
+        }
+        if (token) refreshMyBets(token);
         if (res.newBalance != null) {
           setUser(prev => ({ ...prev, balance: res.newBalance }));
         }
@@ -576,7 +671,12 @@ export default function App() {
 
           {/* Bets Table (desktop sidebar) */}
           <div className="hidden md:block md:flex-1 min-h-0">
-            <TopGunPlayersList allBets={allBets} currentUserId={user?.id} />
+            <TopGunPlayersList
+              allBets={allBets}
+              myBets={myBets}
+              currentUserId={user?.id}
+              currentRoundNumber={roundNumber}
+            />
           </div>
 
           {/* Stacked Bet Consoles (right below stage on mobile, bottom on desktop) */}

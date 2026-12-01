@@ -54,7 +54,7 @@ public class GameController {
 
   @GetMapping("/history")
   public Map<String, Object> history(@RequestParam(defaultValue = "30") int limit) {
-    limit = Math.min(limit, 100);
+    limit = Math.max(1, Math.min(limit, 100));
     List<GameRound> rows = db.recentCompleted(limit);
     return Map.of("history", rows);
   }
@@ -66,11 +66,12 @@ public class GameController {
 
   /** Authenticated — returns bets for the JWT subject only (no path userId). */
   @GetMapping("/my-bets")
-  public ResponseEntity<?> myBets(@RequestHeader("Authorization") String auth) {
+  public ResponseEntity<?> myBets(@RequestHeader("Authorization") String auth,
+                                  @RequestParam(defaultValue = "50") int limit) {
     try {
       Claims c = jwt.fromAuthHeader(auth);
       long userId = ((Number) c.get("id")).longValue();
-      return ResponseEntity.ok(Map.of("bets", db.userBets(userId)));
+      return ResponseEntity.ok(Map.of("bets", db.userBets(userId, limit)));
     } catch (Exception e) {
       return ResponseEntity.status(401).body(Map.of("error", "Unauthorized"));
     }

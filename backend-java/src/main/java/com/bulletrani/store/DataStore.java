@@ -466,23 +466,37 @@ public class DataStore {
   }
 
   public synchronized List<Map<String, Object>> userBets(long userId) {
+    return userBets(userId, 50);
+  }
+
+  public synchronized List<Map<String, Object>> userBets(long userId, int limit) {
+    int safeLimit = Math.max(1, Math.min(limit, 100));
     List<Bet> list = mongo.find(
         Query.query(Criteria.where("user_id").is(userId))
             .with(Sort.by(Sort.Direction.DESC, "_id"))
-            .limit(40),
+            .limit(safeLimit),
         Bet.class);
     return list.stream().map(b -> {
       GameRound r = mongo.findById(b.roundId, GameRound.class);
+      long roundNumber = r != null ? r.roundNumber : b.roundId;
       Map<String, Object> m = new LinkedHashMap<>();
       m.put("id", b.id);
+      m.put("betId", b.id);
+      m.put("bet_id", b.id);
       m.put("round_id", b.roundId);
+      m.put("roundId", roundNumber);
+      m.put("roundNumber", roundNumber);
+      m.put("round_number", roundNumber);
+      m.put("panelId", b.panelId);
       m.put("bet_amount", b.betAmount);
+      m.put("betAmount", b.betAmount);
       m.put("cashout_multiplier", b.cashoutMultiplier);
+      m.put("cashoutMultiplier", b.cashoutMultiplier);
       m.put("win_amount", b.winAmount);
+      m.put("winAmount", b.winAmount);
       m.put("status", b.status);
       m.put("created_at", b.createdAt);
       m.put("round_crash_multiplier", r != null ? r.crashMultiplier : 1.0);
-      m.put("round_number", r != null ? r.roundNumber : 0);
       return m;
     }).collect(Collectors.toList());
   }

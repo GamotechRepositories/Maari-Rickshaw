@@ -243,6 +243,8 @@ public class CrashEngine {
       Bot bot = shuffled.get(i);
       ActiveBet b = new ActiveBet();
       b.id = "bot_" + bot.id + "_" + System.currentTimeMillis();
+      b.roundId = currentRound != null ? currentRound.id : 0L;
+      b.roundNumber = currentRound != null ? currentRound.roundNumber : 0L;
       b.userId = bot.id;
       b.username = bot.username;
       b.avatar = bot.avatar;
@@ -421,6 +423,8 @@ public class CrashEngine {
 
     Map<String, Object> evt = new LinkedHashMap<>();
     evt.put("betId", bet.id);
+    evt.put("roundId", bet.roundId);
+    evt.put("roundNumber", bet.roundNumber);
     evt.put("userId", bet.userId);
     evt.put("username", bet.username);
     evt.put("betAmount", bet.betAmount);
@@ -431,6 +435,9 @@ public class CrashEngine {
 
     Map<String, Object> ok = new LinkedHashMap<>();
     ok.put("success", true);
+    ok.put("betId", bet.id);
+    ok.put("roundId", bet.roundId);
+    ok.put("roundNumber", bet.roundNumber);
     ok.put("multiplier", cashoutMultiplier);
     ok.put("winAmount", winAmount);
     if (settledBalance != null) ok.put("newBalance", settledBalance);
@@ -565,6 +572,8 @@ public class CrashEngine {
 
     ActiveBet bet = new ActiveBet();
     bet.id = saved.id;
+    bet.roundId = currentRound.id;
+    bet.roundNumber = currentRound.roundNumber;
     bet.userId = userId;
     bet.username = user.username;
     bet.avatar = "🧑‍✈️";
@@ -583,13 +592,11 @@ public class CrashEngine {
     if (providerBalance != null) {
       bus.emitToUser(userId, "wallet:updated", Map.of("balance", providerBalance));
     }
-    Map<String, Object> betDto = new LinkedHashMap<>();
-    betDto.put("id", bet.id); betDto.put("userId", bet.userId); betDto.put("username", bet.username);
-    betDto.put("panelId", bet.panelId); betDto.put("betAmount", bet.betAmount); betDto.put("status", bet.status);
-    bus.emit("round:new_bet", Map.of("bet", betDto));
+    bus.emit("round:new_bet", Map.of("bet", publicBetDto(bet)));
 
     Map<String, Object> ok = new LinkedHashMap<>();
-    ok.put("success", true); ok.put("betId", bet.id); ok.put("newBalance", providerBalance);
+    ok.put("success", true); ok.put("betId", bet.id); ok.put("roundId", bet.roundId);
+    ok.put("roundNumber", bet.roundNumber); ok.put("newBalance", providerBalance);
     ok.put("provider", useProvider);
     return ok;
   }
@@ -703,13 +710,7 @@ public class CrashEngine {
   public List<Map<String, Object>> getAllBetsArray() {
     List<Map<String, Object>> list = new ArrayList<>();
     for (ActiveBet b : activeBets.values()) {
-      Map<String, Object> m = new LinkedHashMap<>();
-      m.put("id", b.id); m.put("userId", b.userId); m.put("username", b.username);
-      m.put("avatar", b.avatar != null ? b.avatar : "🧑‍✈️");
-      m.put("panelId", b.panelId); m.put("betAmount", b.betAmount);
-      m.put("cashoutMultiplier", b.cashoutMultiplier); m.put("winAmount", b.winAmount);
-      m.put("status", b.status); m.put("isBot", b.isBot); m.put("autoCashout", b.autoCashout);
-      list.add(m);
+      list.add(publicBetDto(b));
     }
     return list;
   }
@@ -724,7 +725,7 @@ public class CrashEngine {
     m.put("chainHash", currentRound != null ? currentRound.chainHash : null);
     m.put("countdownSeconds", countdownSeconds);
     m.put("paused", paused);
-    m.put("recentHistory", recentHistory.size() > 25 ? recentHistory.subList(recentHistory.size() - 25, recentHistory.size()) : recentHistory);
+    m.put("recentHistory", recentHistory.size() > 35 ? recentHistory.subList(recentHistory.size() - 35, recentHistory.size()) : recentHistory);
     m.put("allBets", getAllBetsArray());
     if (userId != null) {
       List<Map<String, Object>> mine = new ArrayList<>();
@@ -741,6 +742,9 @@ public class CrashEngine {
   private static Map<String, Object> publicBetDto(ActiveBet b) {
     Map<String, Object> m = new LinkedHashMap<>();
     m.put("id", b.id);
+    m.put("betId", b.id);
+    m.put("roundId", b.roundId);
+    m.put("roundNumber", b.roundNumber);
     m.put("userId", b.userId);
     m.put("username", b.username);
     m.put("avatar", b.avatar != null ? b.avatar : "🧑‍✈️");
